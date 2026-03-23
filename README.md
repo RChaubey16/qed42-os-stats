@@ -1,36 +1,53 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# DrupalOS Stats
+
+A dashboard for tracking QED42's contribution activity on Drupal.org — org-level credits, project breakdowns, and team member profiles.
+
+## Features
+
+- **Org Stats** — total credits by period (last month, 2, 3, 6, 12 months) with year-over-year comparison
+- **Project Breakdown** — sortable by credits or impact score (credits × log₁₀(installs + 1))
+- **Contributions** — lookup contribution records for any Drupal.org user
+- **Team Members** — all QED42 members on Drupal.org with profile links
+
+## Stack
+
+- [Next.js 16](https://nextjs.org) — App Router, server components, server actions
+- [Tailwind CSS v4](https://tailwindcss.com)
+- [lucide-react](https://lucide.dev) icons
+- Data from [Drupal.org](https://www.drupal.org) public APIs
+
+## Routes
+
+| Path | Description |
+|------|-------------|
+| `/` | QED42 org stats with period filters |
+| `/contributions` | Per-user contribution record lookup |
+| `/members` | QED42 team member directory |
+
+## API Endpoints
+
+| Route | Description |
+|-------|-------------|
+| `GET /api/org-stats?months=N` | Org credits + project breakdown for last N months |
+| `GET /api/org-stats/count?months=N` | Total credit count only (used for YoY comparison) |
+| `GET /api/contributions?username=X&months=N` | Contribution records for a user |
+| `GET /api/org-members` | All QED42 Drupal.org members |
+
+## Caching
+
+All Drupal.org data is cached server-side via `unstable_cache`:
+
+- Org stats — 1 hour (`org-stats` tag)
+- Project install counts — 24 hours (`project-usage` tag)
+- Org members — 1 hour (`org-members` tag)
+
+The Refresh button on the org stats page invalidates `org-stats` and `project-usage` caches on demand.
 
 ## Getting Started
 
-First, run the development server:
-
 ```bash
-npm run dev
-# or
-yarn dev
-# or
+pnpm install
 pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
-
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
-
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Open [http://localhost:3000](http://localhost:3000).
