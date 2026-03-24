@@ -178,6 +178,11 @@ function ProjectRow({
           <>
             <span className="text-sm font-semibold text-gray-900 tabular-nums">
               {proj.credits}
+              <span className="text-gray-400 font-normal"> issues</span>
+            </span>
+            <span className="text-xs text-blue-500 tabular-nums">
+              {Math.round(proj.weightageCredits)} cr
+              <span className="text-gray-300 font-normal"> (×{proj.creditWeight.toFixed(1)})</span>
             </span>
             <span className="text-xs text-gray-400">{creditPct}%</span>
           </>
@@ -187,7 +192,7 @@ function ProjectRow({
               {proj.impactScore.toFixed(1)}
             </span>
             <span className="text-xs text-gray-400">
-              {proj.credits} cr · {formatInstalls(proj.installs)}
+              {proj.credits} issues · {Math.round(proj.weightageCredits)} cr · {formatInstalls(proj.installs)}
             </span>
           </>
         )}
@@ -476,19 +481,27 @@ export function OrgStatsViewer() {
           {/* Hero — Total Credits */}
           <div className="rounded-xl border border-gray-100 bg-white p-6 shadow-sm">
             <div className="flex items-start justify-between gap-4">
-              <div>
-                <p className="text-xs font-medium text-gray-400 uppercase tracking-wider mb-1">
-                  Total Credits
-                </p>
-                <p className="text-5xl font-bold tracking-tight text-gray-900">
-                  {data.totalCredits.toLocaleString()}
-                </p>
-                <p className="mt-2 text-sm text-gray-500">
-                  contribution records in{" "}
-                  <span className="font-medium text-gray-700">
+              <div className="flex-1 min-w-0">
+                <p className="text-xs font-medium text-gray-400 uppercase tracking-wider mb-3">
+                  Contributions in{" "}
+                  <span className="font-semibold text-gray-600">
                     {data.periodLabel}
                   </span>
                 </p>
+                <div className="flex flex-wrap gap-6">
+                  <div>
+                    <p className="text-xs text-gray-400 mb-1">Issues</p>
+                    <p className="text-4xl font-bold tracking-tight text-gray-900 tabular-nums">
+                      {data.totalCredits.toLocaleString()}
+                    </p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-gray-400 mb-1">Weightage Credits</p>
+                    <p className="text-4xl font-bold tracking-tight text-blue-600 tabular-nums">
+                      {data.totalWeightageCredits.toLocaleString()}
+                    </p>
+                  </div>
+                </div>
               </div>
               <div className="size-12 rounded-xl bg-blue-50 flex items-center justify-center shrink-0">
                 <TrendingUp className="size-6 text-blue-500" />

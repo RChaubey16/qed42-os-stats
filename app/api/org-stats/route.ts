@@ -1,6 +1,6 @@
 import { unstable_cache } from "next/cache";
 import type { NextRequest } from "next/server";
-import { fetchProjectInstalls, computeImpactScore } from "@/lib/project-usage";
+import { fetchProjectInfo, computeImpactScore, computeProjectWeight } from "@/lib/project-usage";
 
 // ─── Constants ────────────────────────────────────────────────────────────────
 
@@ -18,6 +18,8 @@ const INSTALL_CONCURRENCY = 5;
 export interface ProjectStat {
   name: string;
   credits: number;
+  weightageCredits: number;
+  creditWeight: number;
   installs: number;
   impactScore: number;
   drupalUrl: string;
@@ -27,6 +29,7 @@ export interface OrgStatsResult {
   months: number;
   periodLabel: string;
   totalCredits: number;
+  totalWeightageCredits: number;
   projects: ProjectStat[];
 }
 
@@ -117,24 +120,28 @@ async function _fetchOrgStats(months: number): Promise<OrgStatsResult> {
     creditMap.set(proj, (creditMap.get(proj) ?? 0) + 1);
   }
 
-  // 4. Fetch active-install counts in concurrency-limited batches (cached 24h)
+  // 4. Fetch project info (installs + ai ecosystem membership) in batches (cached 24h)
   const projectNames = Array.from(creditMap.keys());
-  const installsList = await withConcurrency(
+  const projectInfoList = await withConcurrency(
     projectNames,
     INSTALL_CONCURRENCY,
-    (name) => fetchProjectInstalls(name)
+    (name) => fetchProjectInfo(name)
   );
-  const installsMap = new Map(
-    projectNames.map((name, i) => [name, installsList[i]])
+  const projectInfoMap = new Map(
+    projectNames.map((name, i) => [name, projectInfoList[i]])
   );
 
-  // 5. Build final project stats with impact scores
+  // 5. Build final project stats with impact scores and Drupal.org weighted credits
   const projects: ProjectStat[] = Array.from(creditMap.entries())
     .map(([name, credits]) => {
-      const installs = installsMap.get(name) ?? 0;
+      const { installs, isStrategic } = projectInfoMap.get(name) ?? { installs: 0, isStrategic: false };
+      const creditWeight = computeProjectWeight(installs, name, isStrategic);
+      const weightageCredits = credits * creditWeight;
       return {
         name,
         credits,
+        weightageCredits,
+        creditWeight,
         installs,
         impactScore: computeImpactScore(credits, installs),
         drupalUrl: `https://www.drupal.org/project/${name}`,
@@ -143,10 +150,15 @@ async function _fetchOrgStats(months: number): Promise<OrgStatsResult> {
     // Default sort: by credits DESC (UI can re-sort client-side)
     .sort((a, b) => b.credits - a.credits);
 
+  const totalWeightageCredits = Math.round(
+    projects.reduce((sum, p) => sum + p.weightageCredits, 0)
+  );
+
   return {
     months,
     periodLabel: buildPeriodLabel(months),
     totalCredits,
+    totalWeightageCredits,
     projects,
   };
 }
