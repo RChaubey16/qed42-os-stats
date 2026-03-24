@@ -125,7 +125,14 @@ async function _fetchOrgStats(months: number): Promise<OrgStatsResult> {
   const projectInfoList = await withConcurrency(
     projectNames,
     INSTALL_CONCURRENCY,
-    (name) => fetchProjectInfo(name)
+    async (name) => {
+      try {
+        return await fetchProjectInfo(name);
+      } catch {
+        // API failure — return a zero-install fallback without caching the error
+        return { installs: 0, isStrategic: false };
+      }
+    }
   );
   const projectInfoMap = new Map(
     projectNames.map((name, i) => [name, projectInfoList[i]])

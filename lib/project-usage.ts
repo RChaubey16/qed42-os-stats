@@ -36,29 +36,28 @@ export interface ProjectInfo {
 
 async function _fetchProjectInfo(name: string): Promise<ProjectInfo> {
   const url = `https://www.drupal.org/api-d7/node.json?field_project_machine_name=${encodeURIComponent(name)}&limit=1`;
-  try {
-    const res = await fetch(url, {
-      headers: { "User-Agent": UA, Accept: "application/json" },
-      cache: "no-store",
-    });
-    if (!res.ok) return { installs: 0, isStrategic: false };
-    const data = await res.json();
-    const item = (data.list ?? [])[0];
-    if (!item) return { installs: 0, isStrategic: false };
+  const res = await fetch(url, {
+    headers: { "User-Agent": UA, Accept: "application/json" },
+    cache: "no-store",
+  });
+  // Throw on HTTP errors so unstable_cache does not store the failure.
+  // The caller catches this and falls back to { installs: 0, isStrategic: false }.
+  if (!res.ok) throw new Error(`Project API ${res.status} for ${name}`);
+  const data = await res.json();
+  const item = (data.list ?? [])[0];
+  // A missing project is a real "no data" result — cache it as-is.
+  if (!item) return { installs: 0, isStrategic: false };
 
-    const usage: Record<string, unknown> = item.project_usage ?? {};
-    const installs = Object.values(usage).reduce((sum: number, v) => {
-      const n = parseInt(String(v), 10);
-      return sum + (isNaN(n) ? 0 : n);
-    }, 0);
+  const usage: Record<string, unknown> = item.project_usage ?? {};
+  const installs = Object.values(usage).reduce((sum: number, v) => {
+    const n = parseInt(String(v), 10);
+    return sum + (isNaN(n) ? 0 : n);
+  }, 0);
 
-    const ecosystems: Array<{ id?: string }> = item.field_project_ecosystem ?? [];
-    const isStrategic = ecosystems.some((e) => e.id && STRATEGIC_ECOSYSTEM_NIDS.has(e.id));
+  const ecosystems: Array<{ id?: string }> = item.field_project_ecosystem ?? [];
+  const isStrategic = ecosystems.some((e) => e.id && STRATEGIC_ECOSYSTEM_NIDS.has(e.id));
 
-    return { installs, isStrategic };
-  } catch {
-    return { installs: 0, isStrategic: false };
-  }
+  return { installs, isStrategic };
 }
 
 // Cache each project's info for 24 hours — install counts and ecosystem membership change slowly
