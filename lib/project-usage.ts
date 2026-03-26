@@ -77,17 +77,70 @@ export function computeImpactScore(credits: number, installs: number): number {
  * Drupal Association. These always receive the maximum weight of 10, regardless
  * of their active install count.
  *
- * This list is maintained manually — Drupal.org does not expose a public API
- * for strategic project classification.
+ * Also includes all contributed modules and themes that ship as part of Drupal CMS
+ * recipes (fetched from git.drupalcode.org/project/drupal_cms, recipes/ directory).
+ * These are considered part of the Drupal CMS strategic initiative.
+ *
  * Source: https://www.drupal.org/community-initiatives
+ * Recipe components: https://git.drupalcode.org/project/drupal_cms/-/tree/HEAD/recipes
  */
 const STRATEGIC_PROJECTS = new Set([
+  // ── Core strategic initiatives ──────────────────────────────────────────────
   "drupal",             // Drupal Core
   "ai",                 // Drupal AI (strategic initiative)
   "experience_builder", // Starshot / Experience Builder initiative
   "drupal_cms",         // Drupal CMS
   "project_browser",    // Project Browser (strategic initiative)
   "canvas",             // Drupal Canvas (strategic initiative)
+
+  // ── Drupal CMS recipe components (contrib modules & themes) ─────────────────
+  // Source: drupal_cms recipes/*/recipe.yml install: lists
+  "announcements_feed",
+  "automatic_updates",
+  "autosave_form",
+  "bpmn_io",
+  "captcha",
+  "coffee",
+  "cva",
+  "drupical",
+  "easy_breadcrumb",
+  "easy_encryption_admin",
+  "eca",
+  "editoria11y",
+  "field_group",
+  "focal_point",
+  "friendlycaptcha",
+  "gin",
+  "gin_login",
+  "gin_toolbar",
+  "google_tag",
+  "honeypot",
+  "key",
+  "klaro",
+  "linkit",
+  "login_emailusername",
+  "media_file_delete",
+  "media_library_bulk_upload",
+  "menu_link_attributes",
+  "mercury",
+  "metatag",
+  "modeler_api",
+  "navigation",
+  "navigation_extra_tools",
+  "pathauto",
+  "redirect",
+  "sam",
+  "scheduler",
+  "search_api",
+  "seo_checklist",
+  "simple_sitemap",
+  "svg_image",
+  "tagify",
+  "token",
+  "trash",
+  "view_password",
+  "webform",
+  "yoast_seo",
 ]);
 
 /**
