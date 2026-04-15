@@ -81,6 +81,18 @@ const SORT_OPTIONS: {
   },
 ];
 
+// ─── Filter types ─────────────────────────────────────────────────────────────
+
+type ActiveFilter =
+  | { mode: "months"; months: number }
+  | { mode: "custom"; startDate: string; endDate: string };
+
+function shiftDate(dateStr: string, days: number): string {
+  const d = new Date(dateStr + "T00:00:00");
+  d.setDate(d.getDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 function formatInstalls(n: number): string {
@@ -319,7 +331,13 @@ function YearComparisonCard({
 // ─── Main viewer ──────────────────────────────────────────────────────────────
 
 export function OrgStatsViewer() {
-  const [selectedMonths, setSelectedMonths] = useState(12);
+  const [activeFilter, setActiveFilter] = useState<ActiveFilter>({
+    mode: "months",
+    months: 12,
+  });
+  const [inputStart, setInputStart] = useState("");
+  const [inputEnd, setInputEnd] = useState("");
+  const [dateError, setDateError] = useState("");
   const [sortMode, setSortMode] = useState<SortMode>("credits");
   const [data, setData] = useState<OrgStatsResult | null>(null);
   const [status, setStatus] = useState<"idle" | "loading" | "error">("idle");
@@ -329,11 +347,15 @@ export function OrgStatsViewer() {
   const [thisYear, setThisYear] = useState<CreditCount | null>(null);
   const [prevYear, setPrevYear] = useState<CreditCount | null>(null);
 
-  const load = useCallback(async (months: number) => {
+  const load = useCallback(async (filter: ActiveFilter) => {
     setStatus("loading");
     setData(null);
+    const url =
+      filter.mode === "months"
+        ? `/api/org-stats?months=${filter.months}`
+        : `/api/org-stats?startDate=${filter.startDate}&endDate=${filter.endDate}`;
     try {
-      const res = await fetch(`/api/org-stats?months=${months}`);
+      const res = await fetch(url);
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(
@@ -352,46 +374,88 @@ export function OrgStatsViewer() {
     setThisYear(null);
     setPrevYear(null);
     try {
-      const [cy, py] = await Promise.all([
-        fetch("/api/org-stats/count?months=12").then((r) =>
-          r.json(),
-        ) as Promise<CreditCount>,
-        fetch("/api/org-stats/count?months=24").then((r) =>
-          r.json(),
-        ) as Promise<CreditCount>,
-      ]);
-      setThisYear(cy);
-      // Previous year = 24-month window minus last 12 months
-      // Label: "Apr 2024 – Mar 2025" (the 12 months that precede this year)
-      const now = new Date();
-      const prevStart = new Date(now.getFullYear(), now.getMonth() - 23, 1);
-      const prevEnd = new Date(now.getFullYear(), now.getMonth() - 12, 1);
-      const fmt = (d: Date) =>
-        `${MONTH_NAMES[d.getMonth()]} ${d.getFullYear()}`;
-      setPrevYear({
-        months: 12,
-        totalCredits: py.totalCredits - cy.totalCredits,
-        periodLabel: `${fmt(prevStart)} – ${fmt(prevEnd)}`,
-      });
+      if (activeFilter.mode === "custom") {
+        const { startDate, endDate } = activeFilter;
+        const priorStart = shiftDate(startDate, -365);
+        const priorEnd = shiftDate(endDate, -365);
+        const [cy, py] = await Promise.all([
+          fetch(
+            `/api/org-stats/count?startDate=${startDate}&endDate=${endDate}`,
+          ).then((r) => r.json()) as Promise<CreditCount>,
+          fetch(
+            `/api/org-stats/count?startDate=${priorStart}&endDate=${priorEnd}`,
+          ).then((r) => r.json()) as Promise<CreditCount>,
+        ]);
+        setThisYear(cy);
+        setPrevYear(py);
+      } else {
+        const [cy, py] = await Promise.all([
+          fetch("/api/org-stats/count?months=12").then((r) =>
+            r.json(),
+          ) as Promise<CreditCount>,
+          fetch("/api/org-stats/count?months=24").then((r) =>
+            r.json(),
+          ) as Promise<CreditCount>,
+        ]);
+        setThisYear(cy);
+        const now = new Date();
+        const prevStart = new Date(now.getFullYear(), now.getMonth() - 23, 1);
+        const prevEnd = new Date(now.getFullYear(), now.getMonth() - 12, 1);
+        const fmt = (d: Date) =>
+          `${MONTH_NAMES[d.getMonth()]} ${d.getFullYear()}`;
+        setPrevYear({
+          months: 12,
+          totalCredits: py.totalCredits - cy.totalCredits,
+          periodLabel: `${fmt(prevStart)} – ${fmt(prevEnd)}`,
+        });
+      }
     } catch {
       // silently ignore — comparison is non-critical
     }
-  }, []);
+  }, [activeFilter]);
 
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
     await invalidateOrgStatsCache();
-    await Promise.all([load(selectedMonths), loadComparison()]);
+    await Promise.all([load(activeFilter), loadComparison()]);
     setRefreshing(false);
-  }, [selectedMonths, load, loadComparison]);
+  }, [activeFilter, load, loadComparison]);
 
   useEffect(() => {
-    load(selectedMonths);
-  }, [selectedMonths, load]);
+    load(activeFilter);
+  }, [activeFilter, load]);
 
   useEffect(() => {
     loadComparison();
   }, [loadComparison]);
+
+  const handlePillClick = useCallback(
+    (months: number) => {
+      setInputStart("");
+      setInputEnd("");
+      setDateError("");
+      setActiveFilter({ mode: "months", months });
+    },
+    [],
+  );
+
+  const handleApply = useCallback(() => {
+    if (!inputStart || !inputEnd) {
+      setDateError("Both start and end dates are required.");
+      return;
+    }
+    if (inputStart > inputEnd) {
+      setDateError("Start date must be before or equal to end date.");
+      return;
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    if (inputEnd > today) {
+      setDateError("End date cannot be in the future.");
+      return;
+    }
+    setDateError("");
+    setActiveFilter({ mode: "custom", startDate: inputStart, endDate: inputEnd });
+  }, [inputStart, inputEnd]);
 
   // Client-side re-sort — no re-fetch needed
   const sortedProjects = useMemo(() => {
@@ -432,11 +496,12 @@ export function OrgStatsViewer() {
         </div>
         <div className="flex flex-wrap gap-2">
           {PERIODS.map((p) => {
-            const active = p.months === selectedMonths;
+            const active =
+              activeFilter.mode === "months" && activeFilter.months === p.months;
             return (
               <button
                 key={p.months}
-                onClick={() => setSelectedMonths(p.months)}
+                onClick={() => handlePillClick(p.months)}
                 disabled={status === "loading"}
                 className={[
                   "flex flex-col items-start px-4 py-2.5 rounded-lg border text-left transition-all",
@@ -453,6 +518,47 @@ export function OrgStatsViewer() {
               </button>
             );
           })}
+        </div>
+        {/* Custom date range */}
+        <div className="mt-3 pt-3 border-t border-gray-100">
+          <p className="text-xs font-medium text-gray-500 uppercase tracking-wider mb-2">
+            Custom range
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="date"
+              value={inputStart}
+              max={inputEnd || new Date().toISOString().slice(0, 10)}
+              onChange={(e) => setInputStart(e.target.value)}
+              disabled={status === "loading"}
+              className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-700 disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+            />
+            <span className="text-gray-400 text-sm">→</span>
+            <input
+              type="date"
+              value={inputEnd}
+              min={inputStart}
+              max={new Date().toISOString().slice(0, 10)}
+              onChange={(e) => setInputEnd(e.target.value)}
+              disabled={status === "loading"}
+              className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-700 disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+            />
+            <button
+              onClick={handleApply}
+              disabled={status === "loading" || !inputStart || !inputEnd}
+              className="rounded-lg border border-blue-500 bg-blue-50 px-4 py-2 text-sm font-medium text-blue-700 hover:bg-blue-100 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              Apply
+            </button>
+            {activeFilter.mode === "custom" && (
+              <span className="text-xs text-blue-600 font-medium">
+                ● Custom range active
+              </span>
+            )}
+          </div>
+          {dateError && (
+            <p className="mt-2 text-xs text-red-600">{dateError}</p>
+          )}
         </div>
       </div>
 
@@ -527,7 +633,7 @@ export function OrgStatsViewer() {
             </div>
           </div>
 
-          {selectedMonths === 12 && (
+          {activeFilter.mode === "months" && activeFilter.months === 12 && (
             <>
               {/* Year-over-year comparison */}
               <YearComparisonCard thisYear={thisYear} prevYear={prevYear} />
