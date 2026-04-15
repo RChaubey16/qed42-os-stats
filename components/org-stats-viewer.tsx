@@ -633,8 +633,7 @@ export function OrgStatsViewer() {
             </div>
           </div>
 
-          {(activeFilter.mode === "custom" ||
-            (activeFilter.mode === "months" && activeFilter.months === 12)) && (
+          {activeFilter.mode === "months" && activeFilter.months === 12 && (
             <>
               {/* Year-over-year comparison */}
               <YearComparisonCard thisYear={thisYear} prevYear={prevYear} />

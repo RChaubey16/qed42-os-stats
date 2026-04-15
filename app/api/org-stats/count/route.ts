@@ -70,26 +70,78 @@ function buildDateRangeLabel(startDate: string, endDate: string): string {
   return `${fmt(startDate)} – ${fmt(endDate)}`;
 }
 
+/**
+ * Calculate the number of whole months from a date string (YYYY-MM-DD) to today,
+ * rounded up so the API over-fetches slightly (client-side filter trims later).
+ */
+function monthsFromDateToNow(dateStr: string): number {
+  const [y, m] = dateStr.split("-").map(Number);
+  const now = new Date();
+  const diff = (now.getFullYear() - y) * 12 + (now.getMonth() + 1 - m);
+  return Math.max(1, diff + 1);
+}
+
+const PAGE_SIZE = 50;
+
 async function _fetchCreditCountByDate(
   startDate: string,
   endDate: string,
 ): Promise<CreditCount> {
-  const p = new URLSearchParams({
+  // The Drupal Views JSON:API only supports relative date strings like
+  // "N months ago". Over-fetch using a month span, then count items
+  // whose field_last_status_change falls within [startDate, endDate].
+  const months = monthsFromDateToNow(startDate);
+  const params = new URLSearchParams({
     page: "0",
     "views-argument[0]": ORG_NODE_ID,
     "views-argument[1]": ORG_NODE_ID,
-    "views-filter[last_status_change]": startDate,
-    "views-filter[last_status_change_end]": endDate,
+    "views-filter[last_status_change]": `${months} months ago`,
   });
-  const res = await fetch(`${BASE_JSONAPI}?${p.toString()}`, {
+  const firstRes = await fetch(`${BASE_JSONAPI}?${params.toString()}`, {
     headers: { Accept: "application/vnd.api+json", "User-Agent": UA },
     cache: "no-store",
   });
-  if (!res.ok) throw new Error(`Drupal API error: ${res.status}`);
-  const data = await res.json();
+  if (!firstRes.ok) throw new Error(`Drupal API error: ${firstRes.status}`);
+  const first = await firstRes.json();
+
+  const rawTotal = parseInt(String(first.meta?.count ?? 0), 10);
+  const totalPages = Math.ceil(rawTotal / PAGE_SIZE);
+
+  // Fetch remaining pages
+  const rest =
+    totalPages > 1
+      ? await Promise.all(
+          Array.from({ length: totalPages - 1 }, async (_, i) => {
+            const p = new URLSearchParams({
+              page: String(i + 1),
+              "views-argument[0]": ORG_NODE_ID,
+              "views-argument[1]": ORG_NODE_ID,
+              "views-filter[last_status_change]": `${months} months ago`,
+            });
+            const r = await fetch(`${BASE_JSONAPI}?${p.toString()}`, {
+              headers: { Accept: "application/vnd.api+json", "User-Agent": UA },
+              cache: "no-store",
+            });
+            if (!r.ok) throw new Error(`Drupal API error: ${r.status}`);
+            return r.json();
+          }),
+        )
+      : [];
+
+  // Filter items to the exact [startDate, endDate] window
+  const startISO = `${startDate}T00:00:00`;
+  const endISO = `${endDate}T23:59:59`;
+  const allItems = [first, ...rest]
+    .flatMap((p: { data: Array<{ attributes: { field_last_status_change: string | null } }> }) => p.data)
+    .filter((item: { attributes: { field_last_status_change: string | null } }) => {
+      const ts = item.attributes.field_last_status_change;
+      if (!ts) return false;
+      return ts >= startISO && ts <= endISO;
+    });
+
   return {
     months: null,
-    totalCredits: parseInt(String(data.meta?.count ?? 0), 10),
+    totalCredits: allItems.length,
     periodLabel: buildDateRangeLabel(startDate, endDate),
     startDate,
     endDate,

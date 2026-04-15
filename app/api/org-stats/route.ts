@@ -70,24 +70,21 @@ function buildPageUrl(page: number, months: number): string {
   return `${BASE_JSONAPI}?${p.toString()}`;
 }
 
-function buildPageUrlByDate(
-  page: number,
-  startDate: string,
-  endDate: string,
-): string {
-  const p = new URLSearchParams({
-    page: String(page),
-    "views-argument[0]": ORG_NODE_ID,
-    "views-argument[1]": ORG_NODE_ID,
-    "views-filter[last_status_change]": startDate,
-    "views-filter[last_status_change_end]": endDate,
-  });
-  return `${BASE_JSONAPI}?${p.toString()}`;
+/**
+ * Calculate the number of whole months from a date string (YYYY-MM-DD) to today,
+ * rounded up so the API over-fetches slightly (client-side filter trims later).
+ */
+function monthsFromDateToNow(dateStr: string): number {
+  const [y, m] = dateStr.split("-").map(Number);
+  const now = new Date();
+  const diff = (now.getFullYear() - y) * 12 + (now.getMonth() + 1 - m);
+  // At least 1, and +1 to ensure we cover partial-month edges
+  return Math.max(1, diff + 1);
 }
 
 interface RawPage {
   meta: { count: number };
-  data: Array<{ attributes: { field_project_name: string } }>;
+  data: Array<{ attributes: { field_project_name: string; field_last_status_change: string | null } }>;
 }
 
 async function fetchRawPage(url: string): Promise<RawPage> {
@@ -206,20 +203,36 @@ async function _fetchOrgStatsByDate(
   startDate: string,
   endDate: string,
 ): Promise<OrgStatsResult> {
-  const first = await fetchRawPage(buildPageUrlByDate(0, startDate, endDate));
-  const totalCredits = parseInt(String(first.meta.count), 10);
-  const totalPages = Math.ceil(totalCredits / PAGE_SIZE);
+  // The Drupal Views JSON:API only accepts relative date strings like
+  // "N months ago" for its exposed filter. It does NOT support arbitrary
+  // start/end date parameters. So we over-fetch using a month span that
+  // covers the requested range from startDate to today, then filter the
+  // results client-side to the exact [startDate, endDate] window.
+  const months = monthsFromDateToNow(startDate);
+  const first = await fetchRawPage(buildPageUrl(0, months));
+  const rawTotal = parseInt(String(first.meta.count), 10);
+  const totalPages = Math.ceil(rawTotal / PAGE_SIZE);
 
   const rest =
     totalPages > 1
       ? await Promise.all(
           Array.from({ length: totalPages - 1 }, (_, i) =>
-            fetchRawPage(buildPageUrlByDate(i + 1, startDate, endDate)),
+            fetchRawPage(buildPageUrl(i + 1, months)),
           ),
         )
       : [];
 
-  const allItems = [first, ...rest].flatMap((p) => p.data);
+  // Filter items to the exact [startDate, endDate] window
+  const startISO = `${startDate}T00:00:00`;
+  const endISO = `${endDate}T23:59:59`;
+  const allItems = [first, ...rest]
+    .flatMap((p) => p.data)
+    .filter((item) => {
+      const ts = item.attributes.field_last_status_change;
+      if (!ts) return false;
+      return ts >= startISO && ts <= endISO;
+    });
+
   const creditMap = new Map<string, number>();
   for (const item of allItems) {
     const proj = item.attributes.field_project_name ?? "unknown";
@@ -262,6 +275,7 @@ async function _fetchOrgStatsByDate(
     })
     .sort((a, b) => b.credits - a.credits);
 
+  const totalCredits = allItems.length;
   const totalWeightageCredits = Math.round(
     projects.reduce((sum, p) => sum + p.weightageCredits, 0),
   );
