@@ -26,11 +26,13 @@ export interface ProjectStat {
 }
 
 export interface OrgStatsResult {
-  months: number;
+  months: number | null;
   periodLabel: string;
   totalCredits: number;
   totalWeightageCredits: number;
   projects: ProjectStat[];
+  startDate?: string;
+  endDate?: string;
 }
 
 // ─── Date helpers ─────────────────────────────────────────────────────────────
@@ -64,6 +66,21 @@ function buildPageUrl(page: number, months: number): string {
     "views-argument[0]": ORG_NODE_ID,
     "views-argument[1]": ORG_NODE_ID,
     "views-filter[last_status_change]": `${months} months ago`,
+  });
+  return `${BASE_JSONAPI}?${p.toString()}`;
+}
+
+function buildPageUrlByDate(
+  page: number,
+  startDate: string,
+  endDate: string,
+): string {
+  const p = new URLSearchParams({
+    page: String(page),
+    "views-argument[0]": ORG_NODE_ID,
+    "views-argument[1]": ORG_NODE_ID,
+    "views-filter[last_status_change]": startDate,
+    "views-filter[last_status_change_end]": endDate,
   });
   return `${BASE_JSONAPI}?${p.toString()}`;
 }
@@ -177,25 +194,150 @@ const fetchOrgStats = unstable_cache(
   { revalidate: 3600, tags: ["org-stats"] }
 );
 
+function buildDateRangeLabel(startDate: string, endDate: string): string {
+  const fmt = (s: string) => {
+    const [y, m, d] = s.split("-").map(Number);
+    return `${MONTH_NAMES[m - 1]} ${d}, ${y}`;
+  };
+  return `${fmt(startDate)} – ${fmt(endDate)}`;
+}
+
+async function _fetchOrgStatsByDate(
+  startDate: string,
+  endDate: string,
+): Promise<OrgStatsResult> {
+  const first = await fetchRawPage(buildPageUrlByDate(0, startDate, endDate));
+  const totalCredits = parseInt(String(first.meta.count), 10);
+  const totalPages = Math.ceil(totalCredits / PAGE_SIZE);
+
+  const rest =
+    totalPages > 1
+      ? await Promise.all(
+          Array.from({ length: totalPages - 1 }, (_, i) =>
+            fetchRawPage(buildPageUrlByDate(i + 1, startDate, endDate)),
+          ),
+        )
+      : [];
+
+  const allItems = [first, ...rest].flatMap((p) => p.data);
+  const creditMap = new Map<string, number>();
+  for (const item of allItems) {
+    const proj = item.attributes.field_project_name ?? "unknown";
+    creditMap.set(proj, (creditMap.get(proj) ?? 0) + 1);
+  }
+
+  const projectNames = Array.from(creditMap.keys());
+  const projectInfoList = await withConcurrency(
+    projectNames,
+    INSTALL_CONCURRENCY,
+    async (name) => {
+      try {
+        return await fetchProjectInfo(name);
+      } catch {
+        return { installs: 0, isStrategic: false };
+      }
+    },
+  );
+  const projectInfoMap = new Map(
+    projectNames.map((name, i) => [name, projectInfoList[i]]),
+  );
+
+  const projects: ProjectStat[] = Array.from(creditMap.entries())
+    .map(([name, credits]) => {
+      const { installs, isStrategic } = projectInfoMap.get(name) ?? {
+        installs: 0,
+        isStrategic: false,
+      };
+      const creditWeight = computeProjectWeight(installs, name, isStrategic);
+      const weightageCredits = credits * creditWeight;
+      return {
+        name,
+        credits,
+        weightageCredits,
+        creditWeight,
+        installs,
+        impactScore: computeImpactScore(credits, installs),
+        drupalUrl: `https://www.drupal.org/project/${name}`,
+      };
+    })
+    .sort((a, b) => b.credits - a.credits);
+
+  const totalWeightageCredits = Math.round(
+    projects.reduce((sum, p) => sum + p.weightageCredits, 0),
+  );
+
+  return {
+    months: null,
+    periodLabel: buildDateRangeLabel(startDate, endDate),
+    totalCredits,
+    totalWeightageCredits,
+    projects,
+    startDate,
+    endDate,
+  };
+}
+
+const fetchOrgStatsByDate = unstable_cache(
+  _fetchOrgStatsByDate,
+  ["org-stats-qed42-by-date"],
+  { revalidate: 3600, tags: ["org-stats"] },
+);
+
 // ─── Route handler ────────────────────────────────────────────────────────────
 
 const ALLOWED_MONTHS = new Set([1, 2, 3, 6, 12]);
 
 export async function GET(request: NextRequest) {
   const raw = request.nextUrl.searchParams.get("months");
-  const months = raw ? parseInt(raw, 10) : 12;
+  const startDate = request.nextUrl.searchParams.get("startDate");
+  const endDate = request.nextUrl.searchParams.get("endDate");
 
+  const hasMonths = raw !== null;
+  const hasDates = startDate !== null && endDate !== null;
+
+  if (hasMonths && hasDates) {
+    return Response.json(
+      { error: "Provide either months or startDate+endDate, not both." },
+      { status: 400 },
+    );
+  }
+
+  if (hasDates) {
+    if (
+      !/^\d{4}-\d{2}-\d{2}$/.test(startDate) ||
+      !/^\d{4}-\d{2}-\d{2}$/.test(endDate)
+    ) {
+      return Response.json(
+        { error: "Invalid date format. Use YYYY-MM-DD." },
+        { status: 400 },
+      );
+    }
+    if (startDate > endDate) {
+      return Response.json(
+        { error: "startDate must be before or equal to endDate." },
+        { status: 400 },
+      );
+    }
+    try {
+      return Response.json(await fetchOrgStatsByDate(startDate, endDate));
+    } catch {
+      return Response.json(
+        { error: "Failed to fetch organisation stats from Drupal.org." },
+        { status: 502 },
+      );
+    }
+  }
+
+  const months = raw ? parseInt(raw, 10) : 12;
   if (!ALLOWED_MONTHS.has(months)) {
     return Response.json({ error: "Invalid months value." }, { status: 400 });
   }
-
   try {
-    const result = await fetchOrgStats(months);
-    return Response.json(result);
+    return Response.json(await fetchOrgStats(months));
   } catch {
     return Response.json(
       { error: "Failed to fetch organisation stats from Drupal.org." },
-      { status: 502 }
+      { status: 502 },
     );
   }
 }
