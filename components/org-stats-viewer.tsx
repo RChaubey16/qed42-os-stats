@@ -81,6 +81,18 @@ const SORT_OPTIONS: {
   },
 ];
 
+// ─── Filter types ─────────────────────────────────────────────────────────────
+
+type ActiveFilter =
+  | { mode: "months"; months: number }
+  | { mode: "custom"; startDate: string; endDate: string };
+
+function shiftDate(dateStr: string, days: number): string {
+  const d = new Date(dateStr + "T00:00:00");
+  d.setDate(d.getDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 function formatInstalls(n: number): string {
@@ -319,7 +331,13 @@ function YearComparisonCard({
 // ─── Main viewer ──────────────────────────────────────────────────────────────
 
 export function OrgStatsViewer() {
-  const [selectedMonths, setSelectedMonths] = useState(12);
+  const [activeFilter, setActiveFilter] = useState<ActiveFilter>({
+    mode: "months",
+    months: 12,
+  });
+  const [inputStart, setInputStart] = useState("");
+  const [inputEnd, setInputEnd] = useState("");
+  const [dateError, setDateError] = useState("");
   const [sortMode, setSortMode] = useState<SortMode>("credits");
   const [data, setData] = useState<OrgStatsResult | null>(null);
   const [status, setStatus] = useState<"idle" | "loading" | "error">("idle");
@@ -329,11 +347,15 @@ export function OrgStatsViewer() {
   const [thisYear, setThisYear] = useState<CreditCount | null>(null);
   const [prevYear, setPrevYear] = useState<CreditCount | null>(null);
 
-  const load = useCallback(async (months: number) => {
+  const load = useCallback(async (filter: ActiveFilter) => {
     setStatus("loading");
     setData(null);
+    const url =
+      filter.mode === "months"
+        ? `/api/org-stats?months=${filter.months}`
+        : `/api/org-stats?startDate=${filter.startDate}&endDate=${filter.endDate}`;
     try {
-      const res = await fetch(`/api/org-stats?months=${months}`);
+      const res = await fetch(url);
       if (!res.ok) {
         const err = await res.json().catch(() => ({}));
         throw new Error(
@@ -352,46 +374,88 @@ export function OrgStatsViewer() {
     setThisYear(null);
     setPrevYear(null);
     try {
-      const [cy, py] = await Promise.all([
-        fetch("/api/org-stats/count?months=12").then((r) =>
-          r.json(),
-        ) as Promise<CreditCount>,
-        fetch("/api/org-stats/count?months=24").then((r) =>
-          r.json(),
-        ) as Promise<CreditCount>,
-      ]);
-      setThisYear(cy);
-      // Previous year = 24-month window minus last 12 months
-      // Label: "Apr 2024 – Mar 2025" (the 12 months that precede this year)
-      const now = new Date();
-      const prevStart = new Date(now.getFullYear(), now.getMonth() - 23, 1);
-      const prevEnd = new Date(now.getFullYear(), now.getMonth() - 12, 1);
-      const fmt = (d: Date) =>
-        `${MONTH_NAMES[d.getMonth()]} ${d.getFullYear()}`;
-      setPrevYear({
-        months: 12,
-        totalCredits: py.totalCredits - cy.totalCredits,
-        periodLabel: `${fmt(prevStart)} – ${fmt(prevEnd)}`,
-      });
+      if (activeFilter.mode === "custom") {
+        const { startDate, endDate } = activeFilter;
+        const priorStart = shiftDate(startDate, -365);
+        const priorEnd = shiftDate(endDate, -365);
+        const [cy, py] = await Promise.all([
+          fetch(
+            `/api/org-stats/count?startDate=${startDate}&endDate=${endDate}`,
+          ).then((r) => r.json()) as Promise<CreditCount>,
+          fetch(
+            `/api/org-stats/count?startDate=${priorStart}&endDate=${priorEnd}`,
+          ).then((r) => r.json()) as Promise<CreditCount>,
+        ]);
+        setThisYear(cy);
+        setPrevYear(py);
+      } else {
+        const [cy, py] = await Promise.all([
+          fetch("/api/org-stats/count?months=12").then((r) =>
+            r.json(),
+          ) as Promise<CreditCount>,
+          fetch("/api/org-stats/count?months=24").then((r) =>
+            r.json(),
+          ) as Promise<CreditCount>,
+        ]);
+        setThisYear(cy);
+        const now = new Date();
+        const prevStart = new Date(now.getFullYear(), now.getMonth() - 23, 1);
+        const prevEnd = new Date(now.getFullYear(), now.getMonth() - 12, 1);
+        const fmt = (d: Date) =>
+          `${MONTH_NAMES[d.getMonth()]} ${d.getFullYear()}`;
+        setPrevYear({
+          months: 12,
+          totalCredits: py.totalCredits - cy.totalCredits,
+          periodLabel: `${fmt(prevStart)} – ${fmt(prevEnd)}`,
+        });
+      }
     } catch {
       // silently ignore — comparison is non-critical
     }
-  }, []);
+  }, [activeFilter]);
 
   const handleRefresh = useCallback(async () => {
     setRefreshing(true);
     await invalidateOrgStatsCache();
-    await Promise.all([load(selectedMonths), loadComparison()]);
+    await Promise.all([load(activeFilter), loadComparison()]);
     setRefreshing(false);
-  }, [selectedMonths, load, loadComparison]);
+  }, [activeFilter, load, loadComparison]);
 
   useEffect(() => {
-    load(selectedMonths);
-  }, [selectedMonths, load]);
+    load(activeFilter);
+  }, [activeFilter, load]);
 
   useEffect(() => {
     loadComparison();
   }, [loadComparison]);
+
+  const handlePillClick = useCallback(
+    (months: number) => {
+      setInputStart("");
+      setInputEnd("");
+      setDateError("");
+      setActiveFilter({ mode: "months", months });
+    },
+    [],
+  );
+
+  const handleApply = useCallback(() => {
+    if (!inputStart || !inputEnd) {
+      setDateError("Both start and end dates are required.");
+      return;
+    }
+    if (inputStart > inputEnd) {
+      setDateError("Start date must be before or equal to end date.");
+      return;
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    if (inputEnd > today) {
+      setDateError("End date cannot be in the future.");
+      return;
+    }
+    setDateError("");
+    setActiveFilter({ mode: "custom", startDate: inputStart, endDate: inputEnd });
+  }, [inputStart, inputEnd]);
 
   // Client-side re-sort — no re-fetch needed
   const sortedProjects = useMemo(() => {
