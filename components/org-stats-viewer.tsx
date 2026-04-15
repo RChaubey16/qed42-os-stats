@@ -496,11 +496,12 @@ export function OrgStatsViewer() {
         </div>
         <div className="flex flex-wrap gap-2">
           {PERIODS.map((p) => {
-            const active = p.months === selectedMonths;
+            const active =
+              activeFilter.mode === "months" && activeFilter.months === p.months;
             return (
               <button
                 key={p.months}
-                onClick={() => setSelectedMonths(p.months)}
+                onClick={() => handlePillClick(p.months)}
                 disabled={status === "loading"}
                 className={[
                   "flex flex-col items-start px-4 py-2.5 rounded-lg border text-left transition-all",
@@ -517,6 +518,47 @@ export function OrgStatsViewer() {
               </button>
             );
           })}
+        </div>
+        {/* Custom date range */}
+        <div className="mt-3 pt-3 border-t border-gray-100">
+          <p className="text-xs font-medium text-gray-500 uppercase tracking-wider mb-2">
+            Custom range
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="date"
+              value={inputStart}
+              max={inputEnd || new Date().toISOString().slice(0, 10)}
+              onChange={(e) => setInputStart(e.target.value)}
+              disabled={status === "loading"}
+              className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-700 disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+            />
+            <span className="text-gray-400 text-sm">→</span>
+            <input
+              type="date"
+              value={inputEnd}
+              min={inputStart}
+              max={new Date().toISOString().slice(0, 10)}
+              onChange={(e) => setInputEnd(e.target.value)}
+              disabled={status === "loading"}
+              className="rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-700 disabled:opacity-50 focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
+            />
+            <button
+              onClick={handleApply}
+              disabled={status === "loading" || !inputStart || !inputEnd}
+              className="rounded-lg border border-blue-500 bg-blue-50 px-4 py-2 text-sm font-medium text-blue-700 hover:bg-blue-100 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              Apply
+            </button>
+            {activeFilter.mode === "custom" && (
+              <span className="text-xs text-blue-600 font-medium">
+                ● Custom range active
+              </span>
+            )}
+          </div>
+          {dateError && (
+            <p className="mt-2 text-xs text-red-600">{dateError}</p>
+          )}
         </div>
       </div>
 
@@ -591,7 +633,8 @@ export function OrgStatsViewer() {
             </div>
           </div>
 
-          {selectedMonths === 12 && (
+          {(activeFilter.mode === "custom" ||
+            (activeFilter.mode === "months" && activeFilter.months === 12)) && (
             <>
               {/* Year-over-year comparison */}
               <YearComparisonCard thisYear={thisYear} prevYear={prevYear} />
